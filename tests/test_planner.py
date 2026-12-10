@@ -33,6 +33,18 @@ class FakeTransport:
         return self.response
 
 
+@pytest.mark.parametrize("goal, capability, args", [
+    ("볼륨 얼마야?", "audio.volume.read", {}),
+    ("볼륨 50으로", "audio.volume.set", {"percent": 50}),
+    ("음량을 오십으로 맞춰 줘", "audio.volume.set", {"percent": 50}),
+])
+def test_volume_plan_skips_remote_call(goal: str, capability: str, args: dict[str, int]) -> None:
+    transport = FakeTransport("")
+    step, = TypedPlanner(transport, default_registry()).plan(goal).steps
+    assert (step.capability_id, step.arguments) == (capability, args)
+    assert not transport.calls
+
+
 class SequenceTransport:
     def __init__(self, responses: tuple[str, ...]) -> None:
         self.responses = list(responses)

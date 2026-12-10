@@ -10,6 +10,7 @@ from pydantic import Field, StrictBool, model_validator
 from .cancellation import CancellationToken
 from .intent import InputSource, IntentClass, IntentEvidence, LocalStopDetector
 from .models import FrozenModel
+from .volume_command import parse_volume_command
 
 
 class IntentClassifierError(ValueError):
@@ -140,7 +141,7 @@ class TypedIntentClassifier:
                 explicit_wake_word=explicit_wake_word,
                 source=source,
             )
-        if _is_known_local_command(normalized):
+        if _is_known_local_command(normalized) or parse_volume_command(normalized):
             return IntentEvidence(
                 transcript=normalized,
                 wake_confidence=wake_confidence,

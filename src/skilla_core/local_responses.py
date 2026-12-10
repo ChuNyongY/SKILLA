@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import unicodedata
 from enum import StrEnum
+from time import monotonic
 
 from pydantic import Field
 
@@ -14,6 +15,12 @@ class LocalResponseCode(StrEnum):
     CAPABILITY_OVERVIEW = "CAPABILITY_OVERVIEW"
     THANKS = "THANKS"
     GOODBYE = "GOODBYE"
+    TRAVEL = "TRAVEL"
+    DAY_TRIP = "DAY_TRIP"
+    OVERNIGHT_TRIP = "OVERNIGHT_TRIP"
+    MEETING = "MEETING"
+    MEETING_OPENING = "MEETING_OPENING"
+    NERVOUS = "NERVOUS"
 
 
 class LocalResponse(FrozenModel):
@@ -91,9 +98,7 @@ _GOODBYE = LocalResponse(
     lines=("네, 다음에 필요할 때 다시 불러 주세요.",),
 )
 
-_LOCAL_RESPONSE_UTTERANCES: tuple[
-    tuple[LocalResponse, frozenset[str]], ...
-] = (
+_LOCAL_RESPONSE_UTTERANCES: tuple[tuple[LocalResponse, frozenset[str]], ...] = (
     (
         _SELF_INTRODUCTION,
         _SELF_INTRODUCTION_UTTERANCES,
@@ -126,12 +131,79 @@ _LOCAL_RESPONSE_UTTERANCES: tuple[
 )
 
 
+ADVICE_LINES = {
+    LocalResponseCode.TRAVEL: (
+        "이번 주에 쓸 수 있는 시간부터 정해 볼까요? 당일치기가 좋아요, 아니면 하룻밤 묵고 싶어요?"
+    ),
+    LocalResponseCode.DAY_TRIP: (
+        "당일치기라면 돌아올 시간을 먼저 정하고, 가장 가고 "
+        "싶은 곳 하나와 근처 식당 하나만 골라 보세요."
+    ),
+    LocalResponseCode.OVERNIGHT_TRIP: (
+        "하룻밤 묵는다면 첫날 가장 가고 싶은 곳 근처에 숙소를 잡아 "
+        "보세요. 다음 날 돌아오는 길에 한 곳을 들르면 이동이 짧아요."
+    ),
+    LocalResponseCode.MEETING: (
+        "교수님께 꼭 묻고 싶은 것 하나부터 골라 볼까요? 첫마디가 고민이면 같이 정리해 봐요."
+    ),
+    LocalResponseCode.MEETING_OPENING: (
+        "첫마디는 이렇게 해 보세요. 교수님, 오늘은 제가 진행한 "
+        "내용과 막힌 부분 한 가지를 말씀드리고 싶습니다."
+    ),
+    LocalResponseCode.NERVOUS: ("긴장되는군요. 지금 제일 마음에 걸리는 게 어떤 부분이에요?"),
+}
+
+
 class LocalResponseRouter:
     """Resolve a narrow allowlist of conversational requests without a model call."""
+
+    def __init__(self) -> None:
+        self._topic: LocalResponseCode | None = None
+        self._topic_until = 0.0
 
     def resolve(self, text: str) -> LocalResponse | None:
         normalized = _normalize_utterance(text)
         candidates = (normalized, normalized.removeprefix("스킬라"))
+        phrase = candidates[-1]
+        topic = self._topic if monotonic() < self._topic_until else None
+        self._topic = None
+        advice = None
+        if phrase in {"이번주여행은어떻게갈까", "이번주여행어떻게갈까", "여행계획어떻게짜지"}:
+            advice = LocalResponseCode.TRAVEL
+        elif topic == LocalResponseCode.TRAVEL and phrase in {
+            "당일치기",
+            "당일치기가좋아",
+            "당일치기로",
+        }:
+            advice = LocalResponseCode.DAY_TRIP
+        elif topic == LocalResponseCode.TRAVEL and phrase in {
+            "하룻밤",
+            "하룻밤묵고싶어",
+            "일박이일",
+            "1박2일",
+        }:
+            advice = LocalResponseCode.OVERNIGHT_TRIP
+        elif phrase in {
+            "교수님면담있는데어떻게하지",
+            "이번주에교수님면담있는데어떻게하지",
+            "이번주에그교수님면담있는데어떻게하지",
+            "교수님면담어떻게준비하지",
+        }:
+            advice = LocalResponseCode.MEETING
+        elif topic == LocalResponseCode.MEETING and phrase in {
+            "긴장돼",
+            "첫마디",
+            "첫마디가고민이야",
+        }:
+            advice = LocalResponseCode.MEETING_OPENING
+        elif phrase in {"긴장돼", "좀긴장돼", "너무긴장돼"}:
+            advice = LocalResponseCode.NERVOUS
+        if advice is not None:
+            self._topic = advice
+            self._topic_until = monotonic() + 90
+            return LocalResponse(
+                code=advice, reason=advice.value, title="스킬라 대화", lines=(ADVICE_LINES[advice],)
+            )
         for response, utterances in _LOCAL_RESPONSE_UTTERANCES:
             if any(candidate in utterances for candidate in candidates):
                 return response.model_copy(deep=True)
@@ -144,6 +216,5 @@ def _normalize_utterance(text: str) -> str:
     return "".join(
         character.casefold()
         for character in unicodedata.normalize("NFKC", text)
-        if not character.isspace()
-        and not unicodedata.category(character).startswith(("P", "S"))
+        if not character.isspace() and not unicodedata.category(character).startswith(("P", "S"))
     )

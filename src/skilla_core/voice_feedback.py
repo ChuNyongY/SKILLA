@@ -5,7 +5,7 @@ from threading import Event
 from typing import Protocol
 
 from .cancellation import CancellationToken
-from .local_responses import LocalResponse, LocalResponseCode
+from .local_responses import ADVICE_LINES, LocalResponse, LocalResponseCode
 from .models import ActionStatus
 from .runtime_models import TaskOutcome
 
@@ -24,9 +24,16 @@ class FeedbackCode(StrEnum):
     CAPABILITY_OVERVIEW = "CAPABILITY_OVERVIEW"
     THANKS = "THANKS"
     GOODBYE = "GOODBYE"
+    TRAVEL = "TRAVEL"
+    DAY_TRIP = "DAY_TRIP"
+    OVERNIGHT_TRIP = "OVERNIGHT_TRIP"
+    MEETING = "MEETING"
+    MEETING_OPENING = "MEETING_OPENING"
+    NERVOUS = "NERVOUS"
 
 
 _FIXED_KOREAN_MESSAGES: dict[FeedbackCode, str] = {
+    **{FeedbackCode(code.value): line for code, line in ADVICE_LINES.items()},
     FeedbackCode.PLAN_READY: "작업 순서를 정했어요.",
     FeedbackCode.TASK_SUCCEEDED: "작업을 마쳤고, 결과도 확인했어요.",
     FeedbackCode.TASK_ABORTED: "안전을 위해 여기서 멈췄어요.",
@@ -52,6 +59,7 @@ _FIXED_KOREAN_MESSAGES: dict[FeedbackCode, str] = {
 }
 
 _LOCAL_RESPONSE_FEEDBACK = {
+    **{code: FeedbackCode(code.value) for code in ADVICE_LINES},
     LocalResponseCode.SELF_INTRODUCTION: FeedbackCode.SELF_INTRODUCTION,
     LocalResponseCode.GREETING: FeedbackCode.GREETING,
     LocalResponseCode.CAPABILITY_OVERVIEW: FeedbackCode.CAPABILITY_OVERVIEW,

@@ -17,9 +17,10 @@ from .contracts import (
     default_argument_contracts,
     validate_plan_contracts,
 )
-from .models import FrozenModel, Plan
+from .models import Action, FrozenModel, Plan, Postcondition
 from .observation_projection import validate_remote_observation_context
 from .registry import CapabilityRegistry
+from .volume_command import parse_volume_command
 
 
 class PlannerError(ValueError):
@@ -320,6 +321,21 @@ class TypedPlanner:
             raise PlannerError("invalid planner context") from error
         if len(user_prompt.encode("utf-8")) > self._max_user_prompt_bytes:
             raise PlannerError("planner prompt exceeded size limit")
+        if not untrusted_context and not (trusted_context or {}).get("verified_observations"):
+            volume = parse_volume_command(normalized_goal)
+            if volume:
+                capability, percent = volume
+                reading = percent is None
+                action = Action(
+                    capability_id=capability,
+                    arguments={} if percent is None else {"percent": percent},
+                    purpose=normalized_goal,
+                    target_identity="default-audio-render-endpoint",
+                    expected_postconditions=(Postcondition(
+                        predicate="volume.observed" if reading else "volume.matches",
+                    ),),
+                )
+                return self.parse(Plan(goal=normalized_goal, steps=(action,)).model_dump_json())
         response = self._complete_transport(
             self._system_prompt(), user_prompt, cancellation=cancellation
         )

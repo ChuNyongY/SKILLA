@@ -30,6 +30,27 @@ class FakeSpeechSink:
 
 
 @pytest.mark.parametrize(
+    ("first", "second", "expected"),
+    [
+        ("이번 주 여행은 어떻게 갈까?", "하룻밤 묵고 싶어", FeedbackCode.OVERNIGHT_TRIP),
+        ("이번 주에 교수님 면담 있는데 어떻게 하지?", "긴장돼", FeedbackCode.MEETING_OPENING),
+    ],
+)
+def test_advice_followup_uses_same_local_text_for_speech(
+    first: str,
+    second: str,
+    expected: FeedbackCode,
+) -> None:
+    router = LocalResponseRouter()
+    assert router.resolve(first) is not None
+    response = router.resolve(second)
+    assert response is not None
+    sink = FakeSpeechSink()
+    assert VoiceFeedbackPresenter(sink).present_local_response(response) == expected
+    assert sink.calls == [(response.lines[0], None)]
+
+
+@pytest.mark.parametrize(
     ("status", "reason", "expected"),
     [
         (ActionStatus.SUCCEEDED, "ALL_ACTIONS_VERIFIED", FeedbackCode.TASK_SUCCEEDED),
@@ -52,9 +73,7 @@ class FakeSpeechSink:
 def test_outcome_maps_to_bounded_feedback(
     status: ActionStatus, reason: str, expected: FeedbackCode
 ) -> None:
-    outcome = TaskOutcome(
-        task_id=uuid4(), status=status, completed_actions=0, reason=reason
-    )
+    outcome = TaskOutcome(task_id=uuid4(), status=status, completed_actions=0, reason=reason)
     assert feedback_code_for_outcome(outcome) is expected
 
 

@@ -194,7 +194,7 @@ def _build_windows_product_service(
         if isinstance(language_planner, SkillAwarePlanner)
         else None
     )
-    voice = build_product_voice_stack(configuration)
+    voice = build_product_voice_stack(configuration, skills)
     audit = JsonlAuditSink(
         state_directory / "audit.jsonl",
         AuditRetentionPolicy(),

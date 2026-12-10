@@ -337,6 +337,7 @@ def build_product_runtime_stack_from_capabilities(
 
 def build_product_voice_stack(
     configuration: LoadedProductHostConfig,
+    skill_catalog: LocalSkillCatalog | None = None,
     *,
     wake_bundle_loader: WakeBundleLoader = load_wakeword_bundle,
     stt_bundle_loader: SttBundleLoader = load_stt_bundle,
@@ -373,6 +374,8 @@ def build_product_voice_stack(
             end_silence_frames=settings.end_silence_frames,
             max_capture_frames=settings.max_capture_frames,
             start_speech_frames=settings.start_speech_frames,
+            prepare_during_pause=True,
+            preview_skills=skill_catalog.search if skill_catalog is not None else None,
         )
         if settings.wakeword_mode == "whisper_korean"
         else VoicePipeline(

@@ -5,13 +5,17 @@ import re
 import struct
 import unicodedata
 from collections import deque
+from collections.abc import Callable
+from concurrent.futures import Future
 from enum import StrEnum
+from threading import Lock, Thread
 from typing import Protocol
 
 from pydantic import Field
 
 from .models import FrozenModel
 from .review_response import parse_review_response
+from .volume_command import parse_volume_command
 
 
 class AudioFrame(FrozenModel):
@@ -256,6 +260,8 @@ class KoreanWakeVoicePipeline:
         max_capture_frames: int = 1_500,
         armed_timeout_frames: int = 125,
         start_speech_frames: int = 2,
+        prepare_during_pause: bool = False,
+        preview_skills: Callable[[str], object] | None = None,
     ) -> None:
         if (
             end_silence_frames < 1
@@ -270,6 +276,11 @@ class KoreanWakeVoicePipeline:
         self._max_capture_frames = max_capture_frames
         self._armed_timeout_frames = armed_timeout_frames
         self._start_speech_frames = start_speech_frames
+        self._prepare_during_pause = prepare_during_pause
+        self._preview_skills = preview_skills
+        self._prefix_samples = 0
+        self._stt_lock = Lock()
+        self._preview: tuple[tuple[AudioFrame, ...], Future[str]] | None = None
         self._speech_start: list[AudioFrame] = []
         self._pre_roll: deque[AudioFrame] = deque(maxlen=4)
         self._frames: list[AudioFrame] = []
@@ -341,7 +352,41 @@ class KoreanWakeVoicePipeline:
         self._silence_frames = 0 if speech else self._silence_frames + 1
         if len(self._frames) >= self._max_capture_frames:
             return self._complete_utterance(tuple(self._frames), "MAX_CAPTURE_FRAMES")
+        self._prefix_samples += len(frame.pcm_s16le) // 2
+        early_prefix = (
+            self._preview_skills is not None
+            and speech
+            and self._preview is None
+            and self._prefix_samples >= 16_000
+        )
+        if (
+            self._prepare_during_pause
+            and (early_prefix or self._silence_frames == 6)
+            and (
+                self._end_silence_frames > 6 and (self._preview is None or self._preview[1].done())
+            )
+        ):
+            prefix = tuple(self._frames)
+            result: Future[str] = Future()
+            self._preview = prefix, result
+            Thread(
+                target=self._prepare_transcript,
+                args=(prefix, result, self._armed_remaining > 0),
+                daemon=True,
+            ).start()
         if self._silence_frames < self._end_silence_frames:
+            if self._silence_frames >= 9 and self._preview is not None:
+                prefix, result = self._preview
+                if (
+                    len(prefix) == len(self._frames) - self._silence_frames + 6
+                    and result.done()
+                    and result.exception() is None
+                ):
+                    wake, command = _split_korean_wake_command(result.result())
+                    if (wake or self._armed_remaining) and parse_volume_command(command) == (
+                        "audio.volume.read", None,
+                    ):
+                        return self._complete_utterance(prefix, "UTTERANCE_COMPLETE")
             return None
         # The energy gate can label a quiet final syllable as silence.
         # Preserve weak tail syllables without extending the endpoint wait.
@@ -373,12 +418,17 @@ class KoreanWakeVoicePipeline:
         frames: tuple[AudioFrame, ...],
         completion_reason: str,
     ) -> VoiceCaptureResult | None:
+        preview, self._preview = self._preview, None
         was_armed = self._armed_remaining > 0
         frame_count = len(self._frames)
         self._reset_utterance()
         self._recognition_reason = "TRANSCRIBING"
         try:
-            transcript = self._stt.transcribe(frames).strip()
+            if preview is not None and preview[0] == frames:
+                transcript = preview[1].result().strip()
+            else:
+                with self._stt_lock:
+                    transcript = self._stt.transcribe(frames).strip()
         except Exception:
             self._recognition_reason = "STT_FAILED"
             if was_armed:
@@ -406,11 +456,21 @@ class KoreanWakeVoicePipeline:
             return None
 
         wake_found, command = _split_korean_wake_command(transcript)
+        if (wake_found or was_armed) and re.fullmatch(
+            r"(?:볼륨|음량)(?:을)?(?:\s+.{1,40})?\s*취소",
+            _normalize_local_phrase(command if wake_found else transcript),
+        ):
+            self._armed_remaining = 0
+            self._recognition_reason = "LOCAL_STOP_RECOGNIZED"
+            return self._result(CaptureStatus.TRANSCRIBED, "취소", frame_count, completion_reason)
         if getattr(self, "_review_active", False) and parse_review_response(transcript) is not None:
             self._armed_remaining = 0
             self._recognition_reason = "REVIEW_RESPONSE_RECOGNIZED"
             return self._result(
-                CaptureStatus.TRANSCRIBED, transcript, frame_count, completion_reason,
+                CaptureStatus.TRANSCRIBED,
+                transcript,
+                frame_count,
+                completion_reason,
             )
         if was_armed:
             self._armed_remaining = 0
@@ -449,6 +509,27 @@ class KoreanWakeVoicePipeline:
             completion_reason,
         )
 
+    def _prepare_transcript(
+        self,
+        frames: tuple[AudioFrame, ...],
+        result: Future[str],
+        armed: bool,
+    ) -> None:
+        try:
+            with self._stt_lock:
+                transcript = self._stt.transcribe(frames)
+        except Exception as error:
+            result.set_exception(error)
+            return
+        result.set_result(transcript)
+        wake, command = _split_korean_wake_command(transcript)
+        if (wake or armed) and self._preview_skills and re.match(r"^(볼륨|음량)", command):
+            try:
+                self._preview_skills(command)
+            except Exception:
+                # A speculative lookup must never interrupt final recognition.
+                return
+
     def _arm(self) -> None:
         self._armed_remaining = self._armed_timeout_frames
         self._diagnostic_max_wake_confidence = 1.0
@@ -472,6 +553,8 @@ class KoreanWakeVoicePipeline:
         return result
 
     def _reset_utterance(self) -> None:
+        self._preview = None
+        self._prefix_samples = 0
         self._speech_start.clear()
         self._pre_roll.clear()
         self._frames.clear()
@@ -490,6 +573,11 @@ def _split_korean_wake_command(transcript: str) -> tuple[bool, str]:
     match = _KOREAN_WAKE_PREFIX.fullmatch(normalized)
     if match is not None:
         return True, match.group(1).strip()
+    # Whisper can transcribe the wake word as two ordinary Korean words.
+    # Accept this variant only before a complete read-only volume query.
+    variant = re.fullmatch(r"스킬\s+나[.,!?]\s*(.+)", normalized)
+    if variant and parse_volume_command(variant[1]) == ("audio.volume.read", None):
+        return True, variant[1]
     return False, normalized
 
 

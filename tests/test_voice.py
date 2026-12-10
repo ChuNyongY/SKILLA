@@ -182,6 +182,53 @@ def test_korean_wake_and_command_in_one_utterance() -> None:
     assert stt.calls == 1
 
 
+def test_volume_correction_discards_earlier_pause() -> None:
+    stt = SequencedStt("스킬라 볼륨", "스킬라 볼륨… 아니, 취소")
+    voice = KoreanWakeVoicePipeline(
+        FakeVad(), stt, end_silence_frames=8, prepare_during_pause=True,
+    )
+    for marker in b"AASSSSSSASSSSSSS":
+        assert voice.feed(frame(bytes([marker]))) is None
+    result = voice.feed(frame(b"S"))
+    assert result is not None and result.transcript == "취소"
+    assert stt.calls == 2
+
+
+@pytest.mark.parametrize(("transcript", "expected"), [
+    ("스킬 나. 볼륨 얼마야?", "볼륨 얼마야?"),
+    ("스킬 나. 볼륨 오십으로", None),
+    ("스킬라. 볼륨 많이 취소.", "취소"),
+])
+def test_gpu_volume_transcript_variants(transcript: str, expected: str | None) -> None:
+    voice = korean_pipeline(SequencedStt(transcript))
+    voice.feed(frame(b"A"))
+    voice.feed(frame(b"A"))
+    result = voice.feed(frame(b"S"))
+    assert (result.transcript if result else None) == expected
+
+
+@pytest.mark.parametrize(("text", "expected_frames"), [
+    ("스킬라 볼륨 얼마야?", 9),
+    ("스킬라 볼륨 오십으로", 20),
+    ("스킬라 볼륨", 20),
+])
+def test_volume_endpoint_waits_for_completed_query(text: str, expected_frames: int) -> None:
+    from threading import Event
+
+    prepared = Event()
+    voice = KoreanWakeVoicePipeline(
+        FakeVad(), FakeStt(text), end_silence_frames=20, prepare_during_pause=True,
+        preview_skills=lambda _: prepared.set(),
+    )
+    voice.feed(frame(b"A"))
+    voice.feed(frame(b"A"))
+    for index in range(1, expected_frames + 1):
+        result = voice.feed(frame(b"S"))
+        if index == 6:
+            assert prepared.wait(2)
+        assert (result is not None) == (index == expected_frames)
+
+
 def test_korean_wake_only_arms_next_utterance() -> None:
     stt = SequencedStt("스 킬 라", "시스템 정보를 확인해 줘")
     voice = korean_pipeline(stt)
