@@ -109,6 +109,15 @@ class VoiceFeedbackPresenter:
         finally:
             self._speaking.clear()
 
+    def present_volume(self, percent: int, *, cancellation: CancellationToken) -> None:
+        if type(percent) is not int or not 0 <= percent <= 100:
+            raise ValueError("invalid volume")
+        self._speaking.set()
+        try:
+            self._sink.speak(f"현재 볼륨은 {percent}퍼센트예요.", cancellation=cancellation)
+        finally:
+            self._speaking.clear()
+
     def present_outcome(
         self,
         outcome: TaskOutcome,

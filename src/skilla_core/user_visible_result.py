@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from threading import Lock
+from uuid import UUID
 
 from pydantic import Field
 
@@ -21,10 +22,18 @@ class UserVisibleResultStore:
     def __init__(self) -> None:
         self._lock = Lock()
         self._snapshot: UserVisibleResultSnapshot | None = None
+        self._volume: tuple[UUID, int] | None = None
+
+    def verified_volume(self, action: Action) -> int | None:
+        with self._lock:
+            if self._volume is not None and self._volume[0] == action.action_id:
+                return self._volume[1]
+            return None
 
     def clear(self) -> None:
         with self._lock:
             self._snapshot = None
+            self._volume = None
 
     def snapshot(self) -> UserVisibleResultSnapshot | None:
         with self._lock:
@@ -43,6 +52,7 @@ class UserVisibleResultStore:
         )
         with self._lock:
             self._snapshot = snapshot
+            self._volume = None
 
     def observe(
         self,
@@ -52,9 +62,27 @@ class UserVisibleResultStore:
     ) -> None:
         if execution.action_id != action.action_id or not verification.success:
             raise ValueError("only matching verified results may be displayed")
-        snapshot = _summarize(action.capability_id, execution)
+        volume = None
+        if action.capability_id in {"audio.volume.read", "audio.volume.set"}:
+            value = verification.observed.get("volume_percent")
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not 0 <= value <= 100
+            ):
+                raise ValueError("invalid verified volume")
+            percent = round(value)
+            volume = (action.action_id, percent)
+            snapshot = UserVisibleResultSnapshot(
+                capability_id=action.capability_id,
+                title="Windows 기본 출력 장치",
+                lines=(f"현재 볼륨은 {percent}%입니다.",),
+            )
+        else:
+            snapshot = _summarize(action.capability_id, execution)
         with self._lock:
             self._snapshot = snapshot
+            self._volume = volume
 
 
 class ChainedVerifiedResultObserver:

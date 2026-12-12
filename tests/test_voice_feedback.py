@@ -29,6 +29,38 @@ class FakeSpeechSink:
         self.calls.append((text, cancellation))
 
 
+def test_volume_feedback_uses_only_matching_verified_value() -> None:
+    from skilla_core import Action, ExecutionResult, Postcondition, VerificationResult
+    from skilla_core.user_visible_result import UserVisibleResultStore
+
+    action = Action(
+        capability_id="audio.volume.read",
+        purpose="read volume",
+        target_identity="default-audio-render-endpoint",
+        expected_postconditions=(Postcondition(predicate="volume.observed"),),
+    )
+    store = UserVisibleResultStore()
+    store.observe(
+        action,
+        ExecutionResult(
+            action_id=action.action_id, executor="native", success=True,
+            observed={"volume_percent": 49}, duration_ms=1,
+        ),
+        VerificationResult(success=True, observed={"volume_percent": 50}, reason="VOLUME_OBSERVED"),
+    )
+    snapshot = store.snapshot()
+    assert snapshot and snapshot.lines == ("현재 볼륨은 50%입니다.",)
+    assert store.verified_volume(action.model_copy(update={"action_id": uuid4()})) is None
+    percent = store.verified_volume(action)
+    assert percent == 50
+    sink = FakeSpeechSink()
+    token = CancellationToken()
+    VoiceFeedbackPresenter(sink).present_volume(percent, cancellation=token)
+    assert sink.calls == [("현재 볼륨은 50퍼센트예요.", token)]
+    store.clear()
+    assert store.verified_volume(action) is None
+
+
 @pytest.mark.parametrize(
     ("first", "second", "expected"),
     [

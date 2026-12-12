@@ -566,7 +566,7 @@ class AlwaysOnAgentRuntime:
                 outcome,
                 elapsed_ms=(perf_counter_ns() - task_started_ns) // 1_000_000,
             )
-            feedback_delivered = self._deliver_feedback(outcome, token)
+            feedback_delivered = self._deliver_feedback(outcome, token, trace_plan)
             event = RuntimeEvent(
                 event_type=(
                     RuntimeEventType.TASK_COMPLETED
@@ -669,10 +669,21 @@ class AlwaysOnAgentRuntime:
         self,
         outcome: TaskOutcome,
         token: CancellationToken,
+        plan: Plan,
     ) -> bool | None:
         if self._feedback is None or token.is_cancelled:
             return None
         try:
+            if (
+                outcome.status is ActionStatus.SUCCEEDED
+                and len(plan.steps) == 1
+                and plan.steps[0].capability_id in {"audio.volume.read", "audio.volume.set"}
+                and self._user_visible_results is not None
+            ):
+                percent = self._user_visible_results.verified_volume(plan.steps[0])
+                if percent is not None:
+                    self._feedback.present_volume(percent, cancellation=token)
+                    return True
             self._feedback.present_outcome(outcome, cancellation=token)
         except Exception:
             return False
