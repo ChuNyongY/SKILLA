@@ -350,6 +350,8 @@ def test_korean_meeting_followup_is_local_and_single_use() -> None:
     utterances = iter((
         "스킬라, 교수님 면담이 걱정돼", "볼륨 50으로", "첫마디가 제일 걱정이야", "첫마디",
         "그다음엔 뭐라고 해?", "그다음은?",
+        "스킬라 개인 대화 시작", "스킬라 내 사적인 이야기", "스킬라 볼륨 50으로",
+        "스킬라 개인 대화 종료",
     ))
 
     class Speech:
@@ -373,7 +375,10 @@ def test_korean_meeting_followup_is_local_and_single_use() -> None:
         approval_presenter=NoApproval(),
         policy_context_provider=lambda _: pytest.fail("unexpected action"),
     )
-    for reason in ("MEETING", None, "MEETING_OPENING", None, "MEETING_NEXT", None):
+    for reason in (
+        "MEETING", None, "MEETING_OPENING", None, "MEETING_NEXT", None,
+        "PRIVATE_START", "PRIVATE_UNKNOWN", "PRIVATE_UNKNOWN", "PRIVATE_END",
+    ):
         for _ in range(2):
             assert pipeline.feed(AudioFrame(pcm_s16le=b"AA")) is None
         capture = pipeline.feed(AudioFrame(pcm_s16le=b"SS"))
@@ -385,6 +390,10 @@ def test_korean_meeting_followup_is_local_and_single_use() -> None:
         event = stack.runtime.wait_for_idle(timeout_seconds=2)
         assert event and event.reason == reason
         assert event.completed_actions == 0
+        if reason in {"PRIVATE_START", "PRIVATE_UNKNOWN"}:
+            assert pipeline.diagnostics.private_conversation
+            assert pipeline.diagnostics.last_transcript is None
+    assert not pipeline.diagnostics.private_conversation
     assert transport.calls == 0
 
 

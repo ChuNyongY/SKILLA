@@ -11,6 +11,9 @@ from .runtime_models import TaskOutcome
 
 
 class FeedbackCode(StrEnum):
+    PRIVATE_START = "PRIVATE_START"
+    PRIVATE_END = "PRIVATE_END"
+    PRIVATE_UNKNOWN = "PRIVATE_UNKNOWN"
     PLAN_READY = "PLAN_READY"
     TASK_SUCCEEDED = "TASK_SUCCEEDED"
     TASK_ABORTED = "TASK_ABORTED"

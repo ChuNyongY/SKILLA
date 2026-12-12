@@ -10,6 +10,9 @@ from .models import FrozenModel
 
 
 class LocalResponseCode(StrEnum):
+    PRIVATE_START = "PRIVATE_START"
+    PRIVATE_END = "PRIVATE_END"
+    PRIVATE_UNKNOWN = "PRIVATE_UNKNOWN"
     SELF_INTRODUCTION = "SELF_INTRODUCTION"
     GREETING = "GREETING"
     CAPABILITY_OVERVIEW = "CAPABILITY_OVERVIEW"
@@ -133,6 +136,15 @@ _LOCAL_RESPONSE_UTTERANCES: tuple[tuple[LocalResponse, frozenset[str]], ...] = (
 
 
 ADVICE_LINES = {
+    LocalResponseCode.PRIVATE_START: (
+        "개인 대화를 시작했어요. 지금은 면담과 여행 준비를 도와드릴 수 있어요. "
+        "끝내려면 스킬라, 개인 대화 종료라고 말씀해 주세요."
+    ),
+    LocalResponseCode.PRIVATE_END: "개인 대화를 마쳤어요. 이제 일반 명령을 받습니다.",
+    LocalResponseCode.PRIVATE_UNKNOWN: (
+        "개인 대화 중이에요. 아직 이 내용에 답할 수 없어요. "
+        "외부에 보내거나 PC 작업을 실행하지 않았어요."
+    ),
     LocalResponseCode.MEETING_NEXT: (
         "그다음엔 어디까지 해 봤는지 한 문장으로 말해 보세요. "
         "예를 들면, 두 가지 방법을 시험했는데 어떤 기준으로 비교하면 좋을까요?"
@@ -182,6 +194,7 @@ class LocalResponseRouter:
     """Resolve a narrow allowlist of conversational requests without a model call."""
 
     def __init__(self) -> None:
+        self.private = False
         self._topic: LocalResponseCode | None = None
         self._topic_until = 0.0
 
@@ -195,6 +208,14 @@ class LocalResponseRouter:
         normalized = _normalize_utterance(text)
         candidates = (normalized, normalized.removeprefix("스킬라"))
         phrase = candidates[-1]
+        if phrase in {"개인대화", "개인대화시작", "개인대화시작해줘", "비공개대화시작"}:
+            self.private = True
+            self._topic = None
+            return self._reply(LocalResponseCode.PRIVATE_START)
+        if self.private and phrase in {"개인대화종료", "개인대화종료해줘", "비공개대화종료"}:
+            self.private = False
+            self._topic = None
+            return self._reply(LocalResponseCode.PRIVATE_END)
         advice = self.followup(phrase)
         self._topic = None
         if advice is not None:
@@ -221,6 +242,8 @@ class LocalResponseRouter:
         for response, utterances in _LOCAL_RESPONSE_UTTERANCES:
             if any(candidate in utterances for candidate in candidates):
                 return response.model_copy(deep=True)
+        if self.private:
+            return self._reply(LocalResponseCode.PRIVATE_UNKNOWN)
         return None
 
     @staticmethod

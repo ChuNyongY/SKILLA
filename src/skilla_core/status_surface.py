@@ -25,6 +25,7 @@ class RuntimeStatusDisplay(FrozenModel):
     voice_label: str = Field(default="마이크 상태 확인 중", min_length=1, max_length=80)
     heard_text: str = Field(default="", max_length=200)
     voice_title: str = ""
+    private_conversation: bool = Field(default=False, exclude=True)
     result_summary: str = Field(default="", max_length=480)
     input_level: float = Field(default=0.0, ge=0.0, le=1.0)
     audio_frame_count: int = Field(default=0, ge=0)
@@ -283,7 +284,11 @@ class RuntimeStatusPresenter:
             completed_actions=snapshot.completed_actions,
             sequence=snapshot.sequence,
             stop_enabled=snapshot.state is not AlwaysOnState.CLOSED,
-            voice_label=voice_label,
+            private_conversation=diagnostics is not None and diagnostics.private_conversation,
+            voice_label=(
+                "개인 대화 중 · 종료하려면 “스킬라, 개인 대화 종료”"
+                if diagnostics is not None and diagnostics.private_conversation else voice_label
+            ),
             voice_title=(
                 "음성 인식 중" if diagnostics.recognition_reason == "TRANSCRIBING"
                 else "듣는 중" if diagnostics.input_sequence else "마이크 준비 중"
@@ -716,7 +721,9 @@ class TkStatusView:
             else "마이크 연결됨" if display.voice_label.startswith("마이크 수신 중")
             else display.voice_label
         )
-        if display.heard_text:
+        if display.private_conversation:
+            self._heard.set("개인 대화 · 인식한 내용 숨김")
+        elif display.heard_text:
             self._heard.set(display.heard_text)
         self._result.set(display.result_summary or "명령을 실행하면 여기에 결과가 표시됩니다.")
         self._state_label.configure(fg=color)

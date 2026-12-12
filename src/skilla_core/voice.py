@@ -41,6 +41,8 @@ class VoiceCaptureResult(FrozenModel):
 class VoicePipelineDiagnostics(FrozenModel):
     """Privacy-minimized counters for diagnosing an unfinished capture."""
 
+    private_conversation: bool = False
+
     frame_count: int = Field(ge=0)
     speech_frame_count: int = Field(ge=0)
     max_wake_confidence: float = Field(ge=0.0, le=1.0)
@@ -95,6 +97,7 @@ class VoicePipeline:
         if end_silence_frames < 1 or max_capture_frames < end_silence_frames:
             raise ValueError("invalid voice capture limits")
         self._wake_detector = wake_detector
+        self.local_responses = LocalResponseRouter()
         self._vad = vad
         self._stt = stt
         self._wake_threshold = wake_threshold
@@ -124,7 +127,8 @@ class VoicePipeline:
             speech_frame_count=self._diagnostic_speech_frame_count,
             max_wake_confidence=self._diagnostic_max_wake_confidence,
             wake_detected=self._diagnostic_wake_detected,
-            last_transcript=self._last_transcript,
+            private_conversation=self.local_responses.private,
+            last_transcript=None if self.local_responses.private else self._last_transcript,
             recognition_reason=self._recognition_reason,
             input_level=self._input_level,
             input_sequence=self._input_sequence,
@@ -208,7 +212,10 @@ class VoicePipeline:
         )
         self._reset()
         self._reset_diagnostics()
-        self._last_transcript = None if transcript is None else _visible_transcript(transcript)
+        self._last_transcript = (
+            None if transcript is None or self.local_responses.private
+            else _visible_transcript(transcript)
+        )
         self._recognition_reason = "COMMAND_RECOGNIZED" if transcript is not None else reason
         return result
 
@@ -310,7 +317,8 @@ class KoreanWakeVoicePipeline:
             speech_frame_count=self._diagnostic_speech_frame_count,
             max_wake_confidence=self._diagnostic_max_wake_confidence,
             wake_detected=self._diagnostic_wake_detected,
-            last_transcript=self._last_transcript,
+            private_conversation=self.local_responses.private,
+            last_transcript=None if self.local_responses.private else self._last_transcript,
             recognition_reason=self._recognition_reason,
             input_level=self._input_level,
             input_sequence=self._input_sequence,
@@ -443,7 +451,9 @@ class KoreanWakeVoicePipeline:
                 )
             self._reset_diagnostics()
             return None
-        self._last_transcript = _visible_transcript(transcript)
+        self._last_transcript = (
+            None if self.local_responses.private else _visible_transcript(transcript)
+        )
         if not transcript:
             self._recognition_reason = "EMPTY_TRANSCRIPT"
             if was_armed:

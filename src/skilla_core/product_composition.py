@@ -224,10 +224,7 @@ def build_product_runtime_stack(
         strong_authenticator,
     )
     user_visible_results = UserVisibleResultStore()
-    responses = (
-        voice.pipeline.local_responses
-        if isinstance(voice.pipeline, KoreanWakeVoicePipeline) else None
-    )
+    responses = voice.pipeline.local_responses
 
     def coordinator_factory(cancellation: CancellationToken) -> VoiceCommandCoordinator:
         return VoiceCommandCoordinator(
