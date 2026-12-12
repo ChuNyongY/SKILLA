@@ -355,6 +355,9 @@ def test_korean_meeting_followup_is_local_and_single_use() -> None:
         "스킬라 개인 대화 시작, 교수님 면담이 걱정돼",
         "첫마디가 고민이야", "스킬라 개인 대화 종료 말고 계속해",
         "스킬라 비공개 대화 종료",
+        "스킬라 우리끼리 얘기하자", "교수님 면담이 걱정돼", "긴장돼",
+        "개인 대화 종료", "볼륨 50으로", "스킬라 유튜브 실행해 줘",
+        "스킬라 개인 대화 종료", "교수님 면담이 걱정돼",
     ))
 
     class Speech:
@@ -382,6 +385,8 @@ def test_korean_meeting_followup_is_local_and_single_use() -> None:
         "MEETING", None, "MEETING_OPENING", None, "MEETING_NEXT", None,
         "PRIVATE_START", "PRIVATE_UNKNOWN", "PRIVATE_UNKNOWN", "PRIVATE_END",
         "MEETING", "MEETING_OPENING", "PRIVATE_UNKNOWN", "PRIVATE_END",
+        "PRIVATE_START", "MEETING", "MEETING_OPENING", None, None,
+        "PRIVATE_UNKNOWN", "PRIVATE_END", None,
     ):
         for _ in range(2):
             assert pipeline.feed(AudioFrame(pcm_s16le=b"AA")) is None

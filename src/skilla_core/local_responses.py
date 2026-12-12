@@ -199,11 +199,32 @@ _FOLLOWUPS = {
 
 _PRIVATE_PREFIXES = ("비공개대화", "개인대화", "비밀대화")
 _PRIVATE_ENDINGS = frozenset({"종료", "종료해줘", "끝내줘", "그만"})
+_PRIVATE_INVITATIONS = (
+    "우리끼리얘기하자", "우리끼리이야기하자", "비밀로해줘", "개인적인얘기",
+    "개인적인이야기", "사적인얘기", "사적인이야기", "비공개로얘기하자",
+)
 
 
 def contains_private_request(text: str) -> bool:
     normalized = _normalize_utterance(text)
-    return any(prefix in normalized for prefix in _PRIVATE_PREFIXES)
+    return any(prefix in normalized for prefix in _PRIVATE_PREFIXES + _PRIVATE_INVITATIONS)
+
+
+def _advice_topic(phrase: str) -> LocalResponseCode | None:
+    if phrase in {"이번주여행은어떻게갈까", "이번주여행어떻게갈까", "여행계획어떻게짜지"}:
+        return LocalResponseCode.TRAVEL
+    elif phrase in {
+        "교수님면담있는데어떻게하지",
+        "이번주에교수님면담있는데어떻게하지",
+        "이번주에그교수님면담있는데어떻게하지",
+        "교수님면담어떻게준비하지",
+        "교수님면담때문에긴장돼",
+        "교수님면담이걱정돼",
+    }:
+        return LocalResponseCode.MEETING
+    elif phrase in {"긴장돼", "좀긴장돼", "너무긴장돼"}:
+        return LocalResponseCode.NERVOUS
+    return None
 
 
 class LocalResponseRouter:
@@ -215,10 +236,14 @@ class LocalResponseRouter:
         self._topic_until = 0.0
 
     def followup(self, text: str) -> LocalResponseCode | None:
+        phrase = _normalize_utterance(text)
         topic = self._topic
-        if topic is None or monotonic() >= self._topic_until:
-            return None
-        return _FOLLOWUPS.get(topic, {}).get(_normalize_utterance(text))
+        if topic is not None and monotonic() < self._topic_until:
+            advice = _FOLLOWUPS.get(topic, {}).get(phrase)
+            if advice is not None:
+                return advice
+        # Only local advice may start a topic without a wake word.
+        return _advice_topic(phrase) if self.private else None
 
     def resolve(self, text: str) -> LocalResponse | None:
         normalized = _normalize_utterance(text)
@@ -236,29 +261,12 @@ class LocalResponseRouter:
             phrase = remainder.removeprefix("시작해줘").removeprefix("시작")
             if not phrase:
                 return self._reply(LocalResponseCode.PRIVATE_START)
-        elif contains_private_request(text):
+        elif not self.private and contains_private_request(text):
             self.private = True
             self._topic = None
             return self._reply(LocalResponseCode.PRIVATE_START)
-        advice = self.followup(phrase)
+        advice = self.followup(phrase) or _advice_topic(phrase)
         self._topic = None
-        if advice is not None:
-            self._topic = advice
-            self._topic_until = monotonic() + 20
-            return self._reply(advice)
-        if phrase in {"이번주여행은어떻게갈까", "이번주여행어떻게갈까", "여행계획어떻게짜지"}:
-            advice = LocalResponseCode.TRAVEL
-        elif phrase in {
-            "교수님면담있는데어떻게하지",
-            "이번주에교수님면담있는데어떻게하지",
-            "이번주에그교수님면담있는데어떻게하지",
-            "교수님면담어떻게준비하지",
-            "교수님면담때문에긴장돼",
-            "교수님면담이걱정돼",
-        }:
-            advice = LocalResponseCode.MEETING
-        elif phrase in {"긴장돼", "좀긴장돼", "너무긴장돼"}:
-            advice = LocalResponseCode.NERVOUS
         if advice is not None:
             self._topic = advice
             self._topic_until = monotonic() + 20
