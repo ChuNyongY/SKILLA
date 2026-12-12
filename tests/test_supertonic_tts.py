@@ -59,14 +59,13 @@ def test_startup_prepares_silent_replies(tmp_path: Path, monkeypatch: pytest.Mon
     runner = SupertonicTtsRunner(tmp_path, tmp_path)
     rendered: list[str] = []
 
-    def render(text: str, output: Path, **kwargs: object) -> bool:
+    def render(text: str, **kwargs: object) -> tuple[int, bytes]:
         rendered.append(text)
-        output.write_bytes(text.encode())
-        return True
+        return 24000, text.encode()
 
     play = Mock()
-    monkeypatch.setattr(runner, "render_wav", render)
-    monkeypatch.setattr(supertonic_tts.EdgeNeuralTtsRunner, "_play_wav", play)
+    monkeypatch.setattr(runner, "render_pcm", render)
+    monkeypatch.setattr(runner, "_play_pcm", play)
     runner.warm_up()
     com.CoInitialize.assert_called_once()
     com.CoUninitialize.assert_called_once()
@@ -101,20 +100,17 @@ def test_probe_rejects_tampered_model(tmp_path: Path) -> None:
 def test_only_default_volume_phrases_are_reused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from skilla_core.natural_tts import EdgeNeuralTtsRunner
-
     runner = SupertonicTtsRunner(tmp_path, tmp_path)
     rendered: list[str] = []
     played: list[bytes] = []
 
-    def render(text: str, output: Path, **kwargs: object) -> bool:
+    def render(text: str, **kwargs: object) -> tuple[int, bytes]:
         rendered.append(text)
-        output.write_bytes(text.encode())
-        return True
+        return 24000, text.encode()
 
-    monkeypatch.setattr(runner, "render_wav", render)
+    monkeypatch.setattr(runner, "render_pcm", render)
     monkeypatch.setattr(
-        EdgeNeuralTtsRunner, "_play_wav", lambda path, token: played.append(path.read_bytes())
+        runner, "_play_pcm", lambda rate, pcm, token: played.append(pcm)
     )
     phrase = "현재 볼륨은 50퍼센트예요."
     other = "현재 볼륨은 20퍼센트예요."
@@ -134,4 +130,47 @@ def test_only_default_volume_phrases_are_reused(
         "안녕",
         phrase,
     ]
-    assert not list((tmp_path / "supertonic-tts").iterdir())
+    assert not (tmp_path / "supertonic-tts").exists()
+
+
+@pytest.mark.parametrize("mode", ["complete", "cancel", "disconnect"])
+def test_pcm_stream_lifecycle(mode: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    from unittest.mock import Mock
+
+    from skilla_core import supertonic_tts
+
+    sound = Mock()
+    stream = sound.RawOutputStream.return_value
+    token = CancellationToken()
+    pcm = bytes(range(256)) * 10
+    written = bytearray()
+
+    def write(data: bytes) -> None:
+        assert len(data) <= 960
+        written.extend(data)
+        if mode == "cancel":
+            token.cancel()
+        elif mode == "disconnect":
+            raise OSError("device unavailable")
+
+    stream.write.side_effect = write
+    monkeypatch.setattr(supertonic_tts, "import_module", lambda name: sound)
+    if mode == "disconnect":
+        with pytest.raises(NaturalTtsError, match="SUPERTONIC_PLAYBACK_FAILED"):
+            SupertonicTtsRunner._play_pcm(24000, pcm, token)
+    else:
+        SupertonicTtsRunner._play_pcm(24000, pcm, token)
+    sound.RawOutputStream.assert_called_once_with(
+        samplerate=24000, channels=1, dtype="int16", latency="low",
+    )
+    stream.start.assert_called_once()
+    stream.close.assert_called_once()
+    sound.stop.assert_not_called()
+    if mode == "complete":
+        assert written == pcm
+        stream.stop.assert_called_once()
+    else:
+        assert written == pcm[:960]
+        stream.stop.assert_not_called()
+    if mode == "cancel":
+        stream.abort.assert_called_once()

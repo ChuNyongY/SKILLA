@@ -9,10 +9,9 @@ from collections import OrderedDict
 from importlib import import_module
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
 
 from .cancellation import CancellationToken
-from .natural_tts import EdgeNeuralTtsRunner, NaturalTtsError
+from .natural_tts import NaturalTtsError
 from .tts_ipc import TtsSpeakRequest
 from .voice_feedback import GREETING_TEXT, volume_message
 from .volume_adapter import PycawEndpointVolumeBackend, VolumeBackendError
@@ -38,7 +37,7 @@ class SupertonicTtsRunner:
         self._verified = False
         self._runtime: tuple[Any, Any, Any] | None = None
         self._lock = threading.Lock()
-        self._announcements: OrderedDict[str, bytes] = OrderedDict()
+        self._announcements: OrderedDict[str, tuple[int, bytes]] = OrderedDict()
         self._prepare_lock = threading.Lock()
 
     def warm_up(self) -> None:
@@ -203,31 +202,47 @@ class SupertonicTtsRunner:
                 r"현재 볼륨은 (?:100|[1-9]?[0-9])퍼센트예요\.", text
             ) is not None)
         )
-        folder = self._state / "supertonic-tts"
-        folder.mkdir(exist_ok=True)
-        output = folder / f"{uuid4().hex}.wav"
-        try:
-            with self._prepare_lock:
-                if cancellation is not None and cancellation.is_cancelled:
+        with self._prepare_lock:
+            if cancellation is not None and cancellation.is_cancelled:
+                return
+            if cacheable and text in self._announcements:
+                self._announcements.move_to_end(text)
+                audio = self._announcements[text]
+            else:
+                rendered = self.render_pcm(
+                    text, rate=rate, volume=volume, cancellation=cancellation,
+                )
+                if rendered is None:
                     return
-                if cacheable and text in self._announcements:
-                    if not play:
-                        return
-                    self._announcements.move_to_end(text)
-                    with output.open("xb") as handle:
-                        handle.write(self._announcements[text])
-                elif not self.render_wav(
-                    text, output, rate=rate, volume=volume, cancellation=cancellation,
-                ):
-                    return
-                elif cacheable:
-                    self._announcements[text] = output.read_bytes()
+                audio = rendered
+                if cacheable:
+                    self._announcements[text] = audio
                     if len(self._announcements) > 8:
                         self._announcements.popitem(last=False)
-            if play and (cancellation is None or not cancellation.is_cancelled):
-                EdgeNeuralTtsRunner._play_wav(output, cancellation)
-        finally:
-            output.unlink(missing_ok=True)
+        if play and (cancellation is None or not cancellation.is_cancelled):
+            self._play_pcm(*audio, cancellation)
+
+    @staticmethod
+    def _play_pcm(sample_rate: int, pcm: bytes, cancellation: CancellationToken | None) -> None:
+        # Use a dedicated stream so stopping speech leaves microphone capture alone.
+        chunk_size = max(1, sample_rate // 50) * 2
+        try:
+            sound = import_module("sounddevice")
+            stream = sound.RawOutputStream(
+                samplerate=sample_rate, channels=1, dtype="int16", latency="low",
+            )
+            try:
+                stream.start()
+                for offset in range(0, len(pcm), chunk_size):
+                    if cancellation is not None and cancellation.is_cancelled:
+                        stream.abort()
+                        return
+                    stream.write(pcm[offset:offset + chunk_size])
+                stream.stop()
+            finally:
+                stream.close()
+        except Exception as error:
+            raise NaturalTtsError("SUPERTONIC_PLAYBACK_FAILED") from error
 
 
 def _file_hash(path: Path) -> str:

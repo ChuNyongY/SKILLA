@@ -1,4 +1,4 @@
-SKILLA-PC 0.2.40 로컬 Windows 패키지
+SKILLA-PC 0.2.41 로컬 Windows 패키지
 
 이 프로그램은 현재 사용자 권한으로 실행합니다. NIM 키는 패키지에 들어 있지 않으며 Windows
 자격 증명 관리자에 따로 저장합니다.
