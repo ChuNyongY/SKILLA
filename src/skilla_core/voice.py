@@ -13,7 +13,7 @@ from typing import Protocol
 
 from pydantic import Field
 
-from .local_responses import LocalResponseRouter
+from .local_responses import LocalResponseRouter, contains_private_request
 from .models import FrozenModel
 from .review_response import parse_review_response
 from .volume_command import parse_volume_command
@@ -214,6 +214,7 @@ class VoicePipeline:
         self._reset_diagnostics()
         self._last_transcript = (
             None if transcript is None or self.local_responses.private
+            or contains_private_request(transcript)
             else _visible_transcript(transcript)
         )
         self._recognition_reason = "COMMAND_RECOGNIZED" if transcript is not None else reason
@@ -452,7 +453,8 @@ class KoreanWakeVoicePipeline:
             self._reset_diagnostics()
             return None
         self._last_transcript = (
-            None if self.local_responses.private else _visible_transcript(transcript)
+            None if self.local_responses.private or contains_private_request(transcript)
+            else _visible_transcript(transcript)
         )
         if not transcript:
             self._recognition_reason = "EMPTY_TRANSCRIPT"
@@ -545,7 +547,10 @@ class KoreanWakeVoicePipeline:
             return
         result.set_result(transcript)
         wake, command = _split_korean_wake_command(transcript)
-        if (wake or armed) and self._preview_skills and re.match(r"^(볼륨|음량)", command):
+        if (
+            (wake or armed) and self._preview_skills and not self.local_responses.private
+            and not contains_private_request(command) and re.match(r"^(볼륨|음량)", command)
+        ):
             try:
                 self._preview_skills(command)
             except Exception:

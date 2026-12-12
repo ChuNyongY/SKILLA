@@ -352,6 +352,9 @@ def test_korean_meeting_followup_is_local_and_single_use() -> None:
         "그다음엔 뭐라고 해?", "그다음은?",
         "스킬라 개인 대화 시작", "스킬라 내 사적인 이야기", "스킬라 볼륨 50으로",
         "스킬라 개인 대화 종료",
+        "스킬라 개인 대화 시작, 교수님 면담이 걱정돼",
+        "첫마디가 고민이야", "스킬라 개인 대화 종료 말고 계속해",
+        "스킬라 비공개 대화 종료",
     ))
 
     class Speech:
@@ -378,6 +381,7 @@ def test_korean_meeting_followup_is_local_and_single_use() -> None:
     for reason in (
         "MEETING", None, "MEETING_OPENING", None, "MEETING_NEXT", None,
         "PRIVATE_START", "PRIVATE_UNKNOWN", "PRIVATE_UNKNOWN", "PRIVATE_END",
+        "MEETING", "MEETING_OPENING", "PRIVATE_UNKNOWN", "PRIVATE_END",
     ):
         for _ in range(2):
             assert pipeline.feed(AudioFrame(pcm_s16le=b"AA")) is None
@@ -386,6 +390,8 @@ def test_korean_meeting_followup_is_local_and_single_use() -> None:
             assert capture is None
             continue
         assert capture is not None
+        if "개인 대화" in (capture.transcript or ""):
+            assert pipeline.diagnostics.last_transcript is None
         stack.runtime.submit_capture(capture)
         event = stack.runtime.wait_for_idle(timeout_seconds=2)
         assert event and event.reason == reason

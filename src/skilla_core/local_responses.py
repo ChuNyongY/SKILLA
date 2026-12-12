@@ -190,6 +190,15 @@ _FOLLOWUPS = {
 }
 
 
+_PRIVATE_PREFIXES = ("비공개대화", "개인대화", "비밀대화")
+_PRIVATE_ENDINGS = frozenset({"종료", "종료해줘", "끝내줘", "그만"})
+
+
+def contains_private_request(text: str) -> bool:
+    normalized = _normalize_utterance(text)
+    return any(prefix in normalized for prefix in _PRIVATE_PREFIXES)
+
+
 class LocalResponseRouter:
     """Resolve a narrow allowlist of conversational requests without a model call."""
 
@@ -208,14 +217,22 @@ class LocalResponseRouter:
         normalized = _normalize_utterance(text)
         candidates = (normalized, normalized.removeprefix("스킬라"))
         phrase = candidates[-1]
-        if phrase in {"개인대화", "개인대화시작", "개인대화시작해줘", "비공개대화시작"}:
+        prefix = next((word for word in _PRIVATE_PREFIXES if phrase.startswith(word)), None)
+        if prefix:
+            remainder = phrase[len(prefix):]
+            if remainder in _PRIVATE_ENDINGS:
+                self.private = False
+                self._topic = None
+                return self._reply(LocalResponseCode.PRIVATE_END)
+            self.private = True
+            self._topic = None
+            phrase = remainder.removeprefix("시작해줘").removeprefix("시작")
+            if not phrase:
+                return self._reply(LocalResponseCode.PRIVATE_START)
+        elif contains_private_request(text):
             self.private = True
             self._topic = None
             return self._reply(LocalResponseCode.PRIVATE_START)
-        if self.private and phrase in {"개인대화종료", "개인대화종료해줘", "비공개대화종료"}:
-            self.private = False
-            self._topic = None
-            return self._reply(LocalResponseCode.PRIVATE_END)
         advice = self.followup(phrase)
         self._topic = None
         if advice is not None:
