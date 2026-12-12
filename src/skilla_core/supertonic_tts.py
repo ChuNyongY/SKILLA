@@ -85,21 +85,18 @@ class SupertonicTtsRunner:
             raise NaturalTtsError("SUPERTONIC_MODEL_INVALID") from error
         self._verified = True
 
-    def render_wav(
+    def render_pcm(
         self,
         text: str,
-        output: Path,
         *,
         rate: int = 0,
         volume: int = 100,
         cancellation: CancellationToken | None = None,
-    ) -> bool:
+    ) -> tuple[int, bytes] | None:
         request = TtsSpeakRequest(text=text, rate=rate, volume=volume)
         if cancellation is not None and cancellation.is_cancelled:
-            return False
+            return None
         self.probe()
-        if output.exists() or output.suffix.lower() != ".wav":
-            raise NaturalTtsError("SUPERTONIC_OUTPUT_INVALID")
         try:
             with self._lock:
                 sherpa_onnx, np, generator = self._load_runtime()
@@ -110,19 +107,47 @@ class SupertonicTtsRunner:
                 options.extra["lang"] = "ko"
                 audio = generator.generate(request.text, options)
                 if cancellation is not None and cancellation.is_cancelled:
-                    return False
+                    return None
                 samples = np.clip(np.asarray(audio.samples) * volume / 100, -1, 1)
                 pcm = (samples * 32767).astype("<i2").tobytes()
-                with output.open("xb") as handle, wave.open(handle, "wb") as rendered:
+                if not pcm or audio.sample_rate <= 0:
+                    raise NaturalTtsError("SUPERTONIC_WAV_INVALID")
+                return int(audio.sample_rate), pcm
+        except (OSError, RuntimeError, TypeError, ValueError) as error:
+            if isinstance(error, NaturalTtsError):
+                raise
+            raise NaturalTtsError("SUPERTONIC_GENERATION_FAILED") from error
+
+    def render_wav(
+        self,
+        text: str,
+        output: Path,
+        *,
+        rate: int = 0,
+        volume: int = 100,
+        cancellation: CancellationToken | None = None,
+    ) -> bool:
+        if output.exists() or output.suffix.lower() != ".wav":
+            raise NaturalTtsError("SUPERTONIC_OUTPUT_INVALID")
+        result = self.render_pcm(text, rate=rate, volume=volume, cancellation=cancellation)
+        if result is None:
+            return False
+        sample_rate, pcm = result
+        created = False
+        try:
+            with output.open("xb") as handle:
+                created = True
+                with wave.open(handle, "wb") as rendered:
                     rendered.setnchannels(1)
                     rendered.setsampwidth(2)
-                    rendered.setframerate(audio.sample_rate)
+                    rendered.setframerate(sample_rate)
                     rendered.writeframes(pcm)
             with wave.open(str(output), "rb") as audio:
                 if audio.getnchannels() != 1 or audio.getsampwidth() != 2 or audio.getnframes() < 1:
                     raise NaturalTtsError("SUPERTONIC_WAV_INVALID")
         except (OSError, RuntimeError, TypeError, ValueError, wave.Error, NaturalTtsError) as error:
-            output.unlink(missing_ok=True)
+            if created:
+                output.unlink(missing_ok=True)
             if isinstance(error, NaturalTtsError):
                 raise
             raise NaturalTtsError("SUPERTONIC_GENERATION_FAILED") from error
