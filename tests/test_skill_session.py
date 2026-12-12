@@ -9,6 +9,7 @@ import pytest
 
 from skilla_core.cancellation import CancellationToken
 from skilla_core.models import Action, Plan, PolicyContext
+from skilla_core.planner import TypedPlanner
 from skilla_core.registry import default_registry
 from skilla_core.skill_runtime import (
     LocalSkillCatalog,
@@ -68,6 +69,24 @@ def start_review(session: SkillSession, plan: Plan, *, policy=context) -> tuple:
     thread = threading.Thread(target=run)
     thread.start()
     return token, waiting, result, thread
+
+
+@pytest.mark.parametrize("goal", ["볼륨 얼마야?", "볼륨 오십으로"])
+def test_builtin_volume_needs_no_remote_skill_draft(tmp_path: Path, goal: str) -> None:
+    class Offline:
+        def complete(self, *args: str) -> str:
+            pytest.fail("unexpected network request")
+
+    registry = default_registry()
+    catalog = LocalSkillCatalog(tmp_path / "skills.sqlite3", registry)
+    planner = SkillAwarePlanner(TypedPlanner(Offline(), registry), catalog)
+    session = SkillSession(
+        catalog, planner, registry, lambda _: pytest.fail("unexpected draft"),
+    )
+    plan = planner.plan(goal)
+    assert session.prepare(plan, CancellationToken(), context, lambda: pytest.fail("review"))
+    assert not catalog.list()
+    assert session.snapshot() is None
 
 
 def test_new_skill_is_not_stored_before_yes_and_is_selected_after_registration(

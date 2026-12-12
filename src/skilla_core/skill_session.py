@@ -20,6 +20,7 @@ from .skill_runtime import (
     SkillRetrievalDecision,
     SkillStatus,
 )
+from .volume_command import parse_volume_command
 
 
 class SkillReviewKind(StrEnum):
@@ -42,6 +43,26 @@ class PendingSkillReview(FrozenModel):
 
 class SkillSessionError(RuntimeError):
     pass
+
+
+def _is_builtin_volume_plan(plan: Plan) -> bool:
+    if len(plan.steps) != 1 or plan.continue_after_verification:
+        return False
+    parsed = parse_volume_command(plan.goal)
+    if parsed is None:
+        return False
+    capability, percent = parsed
+    action = plan.steps[0]
+    predicate = "volume.observed" if percent is None else "volume.matches"
+    return (
+        action.capability_id == capability
+        and action.target_identity == "default-audio-render-endpoint"
+        and action.arguments == ({} if percent is None else {"percent": percent})
+        and (percent is None or type(action.arguments.get("percent")) is int)
+        and len(action.expected_postconditions) == 1
+        and action.expected_postconditions[0].predicate == predicate
+        and not action.expected_postconditions[0].arguments
+    )
 
 
 class SkillSession:
@@ -119,6 +140,11 @@ class SkillSession:
             retrieval = self._catalog.retrieve(plan.goal)
             if retrieval.decision is SkillRetrievalDecision.AMBIGUOUS:
                 raise SkillSessionError("SKILL_CANDIDATES_AMBIGUOUS")
+            if (
+                retrieval.decision is SkillRetrievalDecision.NO_MATCH
+                and _is_builtin_volume_plan(plan)
+            ):
+                return not cancellation.is_cancelled
         proposal = self._proposal_author(plan) if current is None else current
         if current is None and (
             set(proposal.allowed_capabilities) != {step.capability_id for step in plan.steps}
