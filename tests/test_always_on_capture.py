@@ -163,6 +163,7 @@ def test_feedback_playback_and_tail_are_not_sent_to_stt_or_runtime() -> None:
 
     result = pump.run(max_frames=5)
 
+    assert result.status is CapturePumpStatus.FRAME_LIMIT_REACHED
     assert result.capture_count == 0
     assert result.tasks_started == 0
     assert pipeline.feed_count == 0
@@ -215,6 +216,7 @@ def test_immediate_duplicate_command_is_not_submitted_twice() -> None:
     assert result.capture_count == 2
     assert result.tasks_started == 1
     assert result.duplicate_ignored == 1
+    assert result.status is CapturePumpStatus.FRAME_LIMIT_REACHED
 
 
 def test_repeated_command_can_run_again_after_completion() -> None:

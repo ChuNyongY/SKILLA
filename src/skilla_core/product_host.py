@@ -288,10 +288,13 @@ class ProductHostLifecycle:
     def _capture_worker(self) -> None:
         consecutive_failures = 0
         while True:
+            sustained_input = False
             try:
                 result = self._run_capture()
                 status = getattr(result, "status", None)
                 status_value = getattr(status, "value", status)
+                # A minute of 40 ms frames separates independent device outages.
+                sustained_input = getattr(result, "frame_count", 0) >= 1500
             except Exception:
                 status_value = "FAILED"
             with self._lock:
@@ -301,12 +304,12 @@ class ProductHostLifecycle:
                     self._transition_locked(ProductHostState.FAILED, "RUNTIME_CLOSED")
                     return
                 healthy_cycle = status_value == "FRAME_LIMIT_REACHED"
-                if healthy_cycle:
+                if healthy_cycle or sustained_input:
                     consecutive_failures = 0
-                elif consecutive_failures >= self._max_capture_restarts:
-                    self._transition_locked(ProductHostState.FAILED, "CAPTURE_FAILED")
-                    return
-                else:
+                if not healthy_cycle:
+                    if consecutive_failures >= self._max_capture_restarts:
+                        self._transition_locked(ProductHostState.FAILED, "CAPTURE_FAILED")
+                        return
                     consecutive_failures += 1
                 self._transition_locked(ProductHostState.RUNNING, "CAPTURE_RESTARTING")
             if self._stop_requested.wait(self._capture_restart_delay):

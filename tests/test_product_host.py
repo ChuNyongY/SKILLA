@@ -451,6 +451,30 @@ def test_lifecycle_healthy_window_resets_consecutive_failure_budget() -> None:
     assert host.stop(timeout_seconds=1).state is ProductHostState.STOPPED
 
 
+@pytest.mark.parametrize("frames, expected_calls", [(1499, 2), (1500, 3)])
+def test_sustained_input_separates_outages_but_retry_is_bounded(
+    frames: int, expected_calls: int
+) -> None:
+    calls = 0
+
+    def run_capture() -> object:
+        nonlocal calls
+        calls += 1
+        return SimpleNamespace(status="FAILED", frame_count=frames if calls == 2 else 0)
+
+    host = ProductHostLifecycle(
+        preflight=lambda: preflight_report(True),
+        run_capture=run_capture,
+        request_capture_stop=lambda: None,
+        request_runtime_stop=lambda: None,
+        max_capture_restarts=1,
+        capture_restart_delay_seconds=0,
+    )
+    host.start()
+    assert host.wait(timeout_seconds=1).state is ProductHostState.FAILED
+    assert calls == expected_calls
+
+
 def test_lifecycle_stop_timeout_fails_closed() -> None:
     capture_started = threading.Event()
     capture_release = threading.Event()

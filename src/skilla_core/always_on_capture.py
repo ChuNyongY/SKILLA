@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from enum import StrEnum
+from itertools import islice
 from threading import Lock
 from typing import Protocol
 
@@ -118,7 +119,7 @@ class AlwaysOnCapturePump:
             iterator = iter(
                 self._frame_source.frames(lifecycle, max_frames=max_frames)
             )
-            for frame in iterator:
+            for frame in islice(iterator, max_frames):
                 frames += 1
                 feedback_active = self._feedback_active()
                 if feedback_active:
@@ -170,10 +171,10 @@ class AlwaysOnCapturePump:
                         status = CapturePumpStatus.RUNTIME_CLOSED
                         reason = "RUNTIME_CLOSED"
                         break
-                if frames >= max_frames:
+            else:
+                if frames == max_frames:
                     status = CapturePumpStatus.FRAME_LIMIT_REACHED
                     reason = "CAPTURE_FRAME_LIMIT_REACHED"
-                    break
             if lifecycle.is_cancelled:
                 status = CapturePumpStatus.STOPPED
                 reason = "CAPTURE_PUMP_STOPPED"
