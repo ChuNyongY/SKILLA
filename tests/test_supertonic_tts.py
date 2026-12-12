@@ -62,3 +62,42 @@ def test_probe_rejects_tampered_model(tmp_path: Path) -> None:
 
     with pytest.raises(NaturalTtsError, match="SUPERTONIC_MODEL_INVALID"):
         SupertonicTtsRunner(tmp_path, tmp_path).probe()
+
+
+def test_only_default_volume_phrases_are_reused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from skilla_core.natural_tts import EdgeNeuralTtsRunner
+
+    runner = SupertonicTtsRunner(tmp_path, tmp_path)
+    rendered: list[str] = []
+    played: list[bytes] = []
+
+    def render(text: str, output: Path, **kwargs: object) -> bool:
+        rendered.append(text)
+        output.write_bytes(text.encode())
+        return True
+
+    monkeypatch.setattr(runner, "render_wav", render)
+    monkeypatch.setattr(
+        EdgeNeuralTtsRunner, "_play_wav", lambda path, token: played.append(path.read_bytes())
+    )
+    phrase = "현재 볼륨은 50퍼센트예요."
+    other = "현재 볼륨은 20퍼센트예요."
+    for text in (phrase, phrase, other, phrase, "안녕", "안녕"):
+        runner.speak(text)
+    runner.speak(phrase, rate=1)
+    token = CancellationToken()
+    token.cancel()
+    runner.speak(phrase, cancellation=token)
+    assert rendered == [phrase, other, "안녕", "안녕", phrase]
+    assert [data.decode() for data in played] == [
+        phrase,
+        phrase,
+        other,
+        phrase,
+        "안녕",
+        "안녕",
+        phrase,
+    ]
+    assert not list((tmp_path / "supertonic-tts").iterdir())

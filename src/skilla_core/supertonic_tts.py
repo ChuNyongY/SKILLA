@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import threading
 import wave
+from collections import OrderedDict
 from importlib import import_module
 from pathlib import Path
 from typing import Any
@@ -34,6 +36,7 @@ class SupertonicTtsRunner:
         self._verified = False
         self._runtime: tuple[Any, Any, Any] | None = None
         self._lock = threading.Lock()
+        self._volume_audio: OrderedDict[str, bytes] = OrderedDict()
 
     def probe(self) -> None:
         if self._verified:
@@ -139,11 +142,36 @@ class SupertonicTtsRunner:
         volume: int = 100,
         cancellation: CancellationToken | None = None,
     ) -> None:
+        if cancellation is not None and cancellation.is_cancelled:
+            return
+        cacheable = (
+            rate == 0 and volume == 100
+            and re.fullmatch(r"현재 볼륨은 (?:100|[1-9]?[0-9])퍼센트예요\.", text) is not None
+        )
         folder = self._state / "supertonic-tts"
         folder.mkdir(exist_ok=True)
         output = folder / f"{uuid4().hex}.wav"
         try:
-            if self.render_wav(text, output, rate=rate, volume=volume, cancellation=cancellation):
+            cached = None
+            if cacheable:
+                with self._lock:
+                    cached = self._volume_audio.get(text)
+                    if cached is not None:
+                        self._volume_audio.move_to_end(text)
+            if cached is not None:
+                with output.open("xb") as handle:
+                    handle.write(cached)
+            elif not self.render_wav(
+                text, output, rate=rate, volume=volume, cancellation=cancellation,
+            ):
+                return
+            elif cacheable:
+                audio = output.read_bytes()
+                with self._lock:
+                    self._volume_audio[text] = audio
+                    if len(self._volume_audio) > 8:
+                        self._volume_audio.popitem(last=False)
+            if cancellation is None or not cancellation.is_cancelled:
                 EdgeNeuralTtsRunner._play_wav(output, cancellation)
         finally:
             output.unlink(missing_ok=True)
