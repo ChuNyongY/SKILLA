@@ -32,6 +32,15 @@ class FeedbackCode(StrEnum):
     NERVOUS = "NERVOUS"
 
 
+GREETING_TEXT = "안녕하세요. 스킬라예요. 필요한 작업을 말씀해 주세요."
+
+
+def volume_message(percent: int) -> str:
+    if type(percent) is not int or not 0 <= percent <= 100:
+        raise ValueError("invalid volume")
+    return f"현재 볼륨은 {percent}퍼센트예요."
+
+
 _FIXED_KOREAN_MESSAGES: dict[FeedbackCode, str] = {
     **{FeedbackCode(code.value): line for code, line in ADVICE_LINES.items()},
     FeedbackCode.PLAN_READY: "작업 순서를 정했어요.",
@@ -49,7 +58,7 @@ _FIXED_KOREAN_MESSAGES: dict[FeedbackCode, str] = {
         "로컬 인공지능 에이전트예요. 음성과 텍스트 명령을 받을 수 있고, "
         "중요한 작업은 승인과 결과 확인 절차를 거쳐 실행해요."
     ),
-    FeedbackCode.GREETING: "안녕하세요. 스킬라예요. 필요한 작업을 말씀해 주세요.",
+    FeedbackCode.GREETING: GREETING_TEXT,
     FeedbackCode.CAPABILITY_OVERVIEW: (
         "저는 음성과 텍스트로 윈도우 작업을 받고, 반복 작업을 스킬로 저장해 다시 실행해요. "
         "중요한 작업은 승인받고, 실행 결과도 직접 확인해요."
@@ -110,11 +119,10 @@ class VoiceFeedbackPresenter:
             self._speaking.clear()
 
     def present_volume(self, percent: int, *, cancellation: CancellationToken) -> None:
-        if type(percent) is not int or not 0 <= percent <= 100:
-            raise ValueError("invalid volume")
+        text = volume_message(percent)
         self._speaking.set()
         try:
-            self._sink.speak(f"현재 볼륨은 {percent}퍼센트예요.", cancellation=cancellation)
+            self._sink.speak(text, cancellation=cancellation)
         finally:
             self._speaking.clear()
 

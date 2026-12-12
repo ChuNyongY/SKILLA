@@ -45,6 +45,40 @@ def test_cancelled_generation_does_not_start_worker(tmp_path: Path) -> None:
     assert not output.exists()
 
 
+def test_startup_prepares_silent_replies(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from unittest.mock import Mock
+
+    from skilla_core import supertonic_tts
+    from skilla_core.voice_feedback import GREETING_TEXT, volume_message
+
+    com = Mock()
+    backend = Mock()
+    backend.read_percent.return_value = 37.0
+    monkeypatch.setattr(supertonic_tts, "import_module", lambda name: com)
+    monkeypatch.setattr(supertonic_tts, "PycawEndpointVolumeBackend", lambda: backend)
+    runner = SupertonicTtsRunner(tmp_path, tmp_path)
+    rendered: list[str] = []
+
+    def render(text: str, output: Path, **kwargs: object) -> bool:
+        rendered.append(text)
+        output.write_bytes(text.encode())
+        return True
+
+    play = Mock()
+    monkeypatch.setattr(runner, "render_wav", render)
+    monkeypatch.setattr(supertonic_tts.EdgeNeuralTtsRunner, "_play_wav", play)
+    runner.warm_up()
+    com.CoInitialize.assert_called_once()
+    com.CoUninitialize.assert_called_once()
+    play.assert_not_called()
+    runner.speak(volume_message(37))
+    runner.speak(GREETING_TEXT)
+    runner.speak(volume_message(39))
+    assert rendered == [volume_message(37), GREETING_TEXT, volume_message(39)]
+    assert play.call_count == 3
+    assert not list(tmp_path.rglob("*.wav"))
+
+
 def test_missing_runtime_reports_installation_error(tmp_path: Path) -> None:
     with pytest.raises(NaturalTtsError, match="SUPERTONIC_NOT_INSTALLED"):
         SupertonicTtsRunner(tmp_path, tmp_path).probe()

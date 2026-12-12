@@ -14,6 +14,8 @@ from uuid import uuid4
 from .cancellation import CancellationToken
 from .natural_tts import EdgeNeuralTtsRunner, NaturalTtsError
 from .tts_ipc import TtsSpeakRequest
+from .voice_feedback import GREETING_TEXT, volume_message
+from .volume_adapter import PycawEndpointVolumeBackend, VolumeBackendError
 
 _MODEL_FILES = (
     "duration_predictor.int8.onnx",
@@ -36,7 +38,27 @@ class SupertonicTtsRunner:
         self._verified = False
         self._runtime: tuple[Any, Any, Any] | None = None
         self._lock = threading.Lock()
-        self._volume_audio: OrderedDict[str, bytes] = OrderedDict()
+        self._announcements: OrderedDict[str, bytes] = OrderedDict()
+        self._prepare_lock = threading.Lock()
+
+    def warm_up(self) -> None:
+        """Prepare local replies silently while the microphone starts."""
+        phrases = [GREETING_TEXT]
+        try:
+            pythoncom = import_module("pythoncom")
+            pythoncom.CoInitialize()
+            try:
+                current = PycawEndpointVolumeBackend().read_percent()
+                phrases.insert(0, volume_message(round(current)))
+            finally:
+                pythoncom.CoUninitialize()
+        except (ImportError, VolumeBackendError):
+            pass
+        for phrase in phrases:
+            try:
+                self._prepare(phrase, rate=0, volume=100, cancellation=None, play=False)
+            except (NaturalTtsError, OSError, wave.Error):
+                return
 
     def probe(self) -> None:
         if self._verified:
@@ -142,36 +164,42 @@ class SupertonicTtsRunner:
         volume: int = 100,
         cancellation: CancellationToken | None = None,
     ) -> None:
+        self._prepare(text, rate=rate, volume=volume, cancellation=cancellation, play=True)
+
+    def _prepare(
+        self, text: str, *, rate: int, volume: int,
+        cancellation: CancellationToken | None, play: bool,
+    ) -> None:
         if cancellation is not None and cancellation.is_cancelled:
             return
         cacheable = (
             rate == 0 and volume == 100
-            and re.fullmatch(r"현재 볼륨은 (?:100|[1-9]?[0-9])퍼센트예요\.", text) is not None
+            and (text == GREETING_TEXT or re.fullmatch(
+                r"현재 볼륨은 (?:100|[1-9]?[0-9])퍼센트예요\.", text
+            ) is not None)
         )
         folder = self._state / "supertonic-tts"
         folder.mkdir(exist_ok=True)
         output = folder / f"{uuid4().hex}.wav"
         try:
-            cached = None
-            if cacheable:
-                with self._lock:
-                    cached = self._volume_audio.get(text)
-                    if cached is not None:
-                        self._volume_audio.move_to_end(text)
-            if cached is not None:
-                with output.open("xb") as handle:
-                    handle.write(cached)
-            elif not self.render_wav(
-                text, output, rate=rate, volume=volume, cancellation=cancellation,
-            ):
-                return
-            elif cacheable:
-                audio = output.read_bytes()
-                with self._lock:
-                    self._volume_audio[text] = audio
-                    if len(self._volume_audio) > 8:
-                        self._volume_audio.popitem(last=False)
-            if cancellation is None or not cancellation.is_cancelled:
+            with self._prepare_lock:
+                if cancellation is not None and cancellation.is_cancelled:
+                    return
+                if cacheable and text in self._announcements:
+                    if not play:
+                        return
+                    self._announcements.move_to_end(text)
+                    with output.open("xb") as handle:
+                        handle.write(self._announcements[text])
+                elif not self.render_wav(
+                    text, output, rate=rate, volume=volume, cancellation=cancellation,
+                ):
+                    return
+                elif cacheable:
+                    self._announcements[text] = output.read_bytes()
+                    if len(self._announcements) > 8:
+                        self._announcements.popitem(last=False)
+            if play and (cancellation is None or not cancellation.is_cancelled):
                 EdgeNeuralTtsRunner._play_wav(output, cancellation)
         finally:
             output.unlink(missing_ok=True)

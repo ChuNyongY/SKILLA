@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from threading import Thread
 
 from .audit import AuditRetentionPolicy, JsonlAuditSink
 from .context_events import EventDrivenContextManager, WindowsContextEventSource
@@ -210,9 +211,10 @@ def _build_windows_product_service(
         ("personal",),
     )
     planner_context_provider = build_windows_planner_context_provider(configuration)
+    speech = SupertonicTtsRunner(root, state_directory)
     feedback = VoiceFeedbackPresenter(
         FallbackSpeechSink(
-            SupertonicTtsRunner(root, state_directory),
+            speech,
             TtsWorkerRunner(state_directory),
         )
     )
@@ -235,14 +237,16 @@ def _build_windows_product_service(
             ).propose_from_plan,
         ) if isinstance(language_planner, SkillAwarePlanner) else None,
     )
+    def start_auxiliary() -> None:
+        _start_skill_monitors(skill_trigger_monitor, skill_schedule_monitor)
+        Thread(target=speech.warm_up, name="skilla-tts-warmup", daemon=True).start()
+
     lifecycle = ProductHostLifecycle(
         preflight=lambda: preflight,
         run_capture=runtime.capture_pump.run,
         request_capture_stop=runtime.capture_pump.request_stop,
         request_runtime_stop=runtime.runtime.close,
-        start_auxiliary=lambda: _start_skill_monitors(
-            skill_trigger_monitor, skill_schedule_monitor
-        ),
+        start_auxiliary=start_auxiliary,
         stop_auxiliary=lambda: _stop_skill_monitors(
             skill_trigger_monitor, skill_schedule_monitor
         ),
