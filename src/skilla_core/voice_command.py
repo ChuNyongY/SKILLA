@@ -86,6 +86,19 @@ class VoiceCommandCoordinator:
                 status=VoiceCommandStatus.FAILED,
                 reason="INVALID_VOICE_CAPTURE",
             )
+        if capture.reason == "LOCAL_FOLLOWUP":
+            router = self._local_response_router
+            if not task_active and router.followup(capture.transcript) is not None:
+                reply = router.resolve(capture.transcript)
+                if reply is not None:
+                    return VoiceCommandDecision(
+                        status=VoiceCommandStatus.RESPONSE_READY,
+                        reason=reply.reason,
+                        local_response=reply,
+                    )
+            return VoiceCommandDecision(
+                status=VoiceCommandStatus.ROUTED, reason="LOCAL_FOLLOWUP_EXPIRED",
+            )
         return self._process_transcript(
             capture.transcript,
             wake_confidence=capture.wake_confidence,

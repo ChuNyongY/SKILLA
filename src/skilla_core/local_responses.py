@@ -20,6 +20,7 @@ class LocalResponseCode(StrEnum):
     OVERNIGHT_TRIP = "OVERNIGHT_TRIP"
     MEETING = "MEETING"
     MEETING_OPENING = "MEETING_OPENING"
+    MEETING_NEXT = "MEETING_NEXT"
     NERVOUS = "NERVOUS"
 
 
@@ -132,6 +133,10 @@ _LOCAL_RESPONSE_UTTERANCES: tuple[tuple[LocalResponse, frozenset[str]], ...] = (
 
 
 ADVICE_LINES = {
+    LocalResponseCode.MEETING_NEXT: (
+        "그다음엔 어디까지 해 봤는지 한 문장으로 말해 보세요. "
+        "예를 들면, 두 가지 방법을 시험했는데 어떤 기준으로 비교하면 좋을까요?"
+    ),
     LocalResponseCode.TRAVEL: (
         "이번 주에 쓸 수 있는 시간부터 정해 볼까요? 당일치기가 좋아요, 아니면 하룻밤 묵고 싶어요?"
     ),
@@ -154,6 +159,25 @@ ADVICE_LINES = {
 }
 
 
+_FOLLOWUPS = {
+    LocalResponseCode.MEETING_OPENING: dict.fromkeys(
+        ("그다음은", "그다음엔", "그다음엔뭐라고해", "그다음은어떻게말해"),
+        LocalResponseCode.MEETING_NEXT,
+    ),
+    LocalResponseCode.TRAVEL: {
+        **dict.fromkeys(("당일치기", "당일치기가좋아", "당일치기로"), LocalResponseCode.DAY_TRIP),
+        **dict.fromkeys(
+            ("하룻밤", "하룻밤묵고싶어", "일박이일", "1박2일"),
+            LocalResponseCode.OVERNIGHT_TRIP,
+        ),
+    },
+    LocalResponseCode.MEETING: dict.fromkeys(
+        ("긴장돼", "첫마디", "첫마디가고민이야", "첫마디가제일걱정이야"),
+        LocalResponseCode.MEETING_OPENING,
+    ),
+}
+
+
 class LocalResponseRouter:
     """Resolve a narrow allowlist of conversational requests without a model call."""
 
@@ -161,53 +185,49 @@ class LocalResponseRouter:
         self._topic: LocalResponseCode | None = None
         self._topic_until = 0.0
 
+    def followup(self, text: str) -> LocalResponseCode | None:
+        topic = self._topic
+        if topic is None or monotonic() >= self._topic_until:
+            return None
+        return _FOLLOWUPS.get(topic, {}).get(_normalize_utterance(text))
+
     def resolve(self, text: str) -> LocalResponse | None:
         normalized = _normalize_utterance(text)
         candidates = (normalized, normalized.removeprefix("스킬라"))
         phrase = candidates[-1]
-        topic = self._topic if monotonic() < self._topic_until else None
+        advice = self.followup(phrase)
         self._topic = None
-        advice = None
+        if advice is not None:
+            self._topic = advice
+            self._topic_until = monotonic() + 20
+            return self._reply(advice)
         if phrase in {"이번주여행은어떻게갈까", "이번주여행어떻게갈까", "여행계획어떻게짜지"}:
             advice = LocalResponseCode.TRAVEL
-        elif topic == LocalResponseCode.TRAVEL and phrase in {
-            "당일치기",
-            "당일치기가좋아",
-            "당일치기로",
-        }:
-            advice = LocalResponseCode.DAY_TRIP
-        elif topic == LocalResponseCode.TRAVEL and phrase in {
-            "하룻밤",
-            "하룻밤묵고싶어",
-            "일박이일",
-            "1박2일",
-        }:
-            advice = LocalResponseCode.OVERNIGHT_TRIP
         elif phrase in {
             "교수님면담있는데어떻게하지",
             "이번주에교수님면담있는데어떻게하지",
             "이번주에그교수님면담있는데어떻게하지",
             "교수님면담어떻게준비하지",
+            "교수님면담때문에긴장돼",
+            "교수님면담이걱정돼",
         }:
             advice = LocalResponseCode.MEETING
-        elif topic == LocalResponseCode.MEETING and phrase in {
-            "긴장돼",
-            "첫마디",
-            "첫마디가고민이야",
-        }:
-            advice = LocalResponseCode.MEETING_OPENING
         elif phrase in {"긴장돼", "좀긴장돼", "너무긴장돼"}:
             advice = LocalResponseCode.NERVOUS
         if advice is not None:
             self._topic = advice
-            self._topic_until = monotonic() + 90
-            return LocalResponse(
-                code=advice, reason=advice.value, title="스킬라 대화", lines=(ADVICE_LINES[advice],)
-            )
+            self._topic_until = monotonic() + 20
+            return self._reply(advice)
         for response, utterances in _LOCAL_RESPONSE_UTTERANCES:
             if any(candidate in utterances for candidate in candidates):
                 return response.model_copy(deep=True)
         return None
+
+    @staticmethod
+    def _reply(code: LocalResponseCode) -> LocalResponse:
+        return LocalResponse(
+            code=code, reason=code.value, title="스킬라 대화", lines=(ADVICE_LINES[code],)
+        )
 
 
 def _normalize_utterance(text: str) -> str:

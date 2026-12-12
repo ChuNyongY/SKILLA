@@ -13,6 +13,7 @@ from typing import Protocol
 
 from pydantic import Field
 
+from .local_responses import LocalResponseRouter
 from .models import FrozenModel
 from .review_response import parse_review_response
 from .volume_command import parse_volume_command
@@ -278,6 +279,7 @@ class KoreanWakeVoicePipeline:
         self._start_speech_frames = start_speech_frames
         self._prepare_during_pause = prepare_during_pause
         self._preview_skills = preview_skills
+        self.local_responses = LocalResponseRouter()
         self._prefix_samples = 0
         self._stt_lock = Lock()
         self._preview: tuple[tuple[AudioFrame, ...], Future[str]] | None = None
@@ -494,6 +496,16 @@ class KoreanWakeVoicePipeline:
                 completion_reason,
             )
         if not wake_found:
+            if not self._review_active and self.local_responses.followup(transcript) is not None:
+                self._recognition_reason = "LOCAL_FOLLOWUP"
+                self._reset_diagnostics()
+                return VoiceCaptureResult(
+                    status=CaptureStatus.TRANSCRIBED,
+                    transcript=transcript,
+                    wake_confidence=0.0,
+                    frame_count=frame_count,
+                    reason="LOCAL_FOLLOWUP",
+                )
             self._recognition_reason = "WAKE_WORD_NOT_FOUND"
             self._reset_diagnostics()
             return None

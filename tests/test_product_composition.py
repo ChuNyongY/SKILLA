@@ -344,6 +344,50 @@ def test_capability_stack_rejects_invalid_delegate_shapes(
         )
 
 
+def test_korean_meeting_followup_is_local_and_single_use() -> None:
+    from skilla_core.voice import KoreanWakeVoicePipeline
+
+    utterances = iter((
+        "스킬라, 교수님 면담이 걱정돼", "볼륨 50으로", "첫마디가 제일 걱정이야", "첫마디",
+        "그다음엔 뭐라고 해?", "그다음은?",
+    ))
+
+    class Speech:
+        def transcribe(self, frames: tuple[AudioFrame, ...]) -> str:
+            return next(utterances)
+
+    class Gate:
+        def is_speech(self, frame: AudioFrame) -> bool:
+            return frame.pcm_s16le == b"AA"
+
+    transport = Transport()
+    pipeline = KoreanWakeVoicePipeline(Gate(), Speech(), end_silence_frames=1)
+    stack = build_product_runtime_stack(
+        ProductVoiceStack(frame_source=Source(), pipeline=pipeline),
+        build_product_language_stack(
+            CONFIGURATION, SecretStr("fixture"), transport_factory=lambda *_: transport,
+        ),
+        executor=MockExecutor({}),
+        verifier=PredicateVerifier(),
+        audit=InMemoryAuditSink(),
+        approval_presenter=NoApproval(),
+        policy_context_provider=lambda _: pytest.fail("unexpected action"),
+    )
+    for reason in ("MEETING", None, "MEETING_OPENING", None, "MEETING_NEXT", None):
+        for _ in range(2):
+            assert pipeline.feed(AudioFrame(pcm_s16le=b"AA")) is None
+        capture = pipeline.feed(AudioFrame(pcm_s16le=b"SS"))
+        if reason is None:
+            assert capture is None
+            continue
+        assert capture is not None
+        stack.runtime.submit_capture(capture)
+        event = stack.runtime.wait_for_idle(timeout_seconds=2)
+        assert event and event.reason == reason
+        assert event.completed_actions == 0
+    assert transport.calls == 0
+
+
 def test_runtime_stack_executes_one_closed_loop_without_external_effects() -> None:
     action = Action(
         action_id=uuid4(),
