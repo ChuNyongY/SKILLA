@@ -35,6 +35,10 @@ class FakeTransport:
 
 @pytest.mark.parametrize("goal, capability, args", [
     ("볼륨 얼마야?", "audio.volume.read", {}),
+    ("지금 볼륨이 몇이야?", "audio.volume.read", {}),
+    ("현재 볼륨 알려줘.", "audio.volume.read", {}),
+    ("볼륨 몇 퍼센트야?", "audio.volume.read", {}),
+    ("음량을 30으로 해줘.", "audio.volume.set", {"percent": 30}),
     ("볼륨 50으로", "audio.volume.set", {"percent": 50}),
     ("음량을 오십으로 맞춰 줘", "audio.volume.set", {"percent": 50}),
 ])

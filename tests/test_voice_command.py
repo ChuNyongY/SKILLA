@@ -200,6 +200,20 @@ def test_trusted_text_uses_text_source_without_faking_microphone_evidence() -> N
     assert planner.calls == [("시스템 정보 확인", {"foreground_app_id": "notepad"})]
 
 
+@pytest.mark.parametrize("text", [
+    "볼륨 50으로 하지 마.", "볼륨 50안이 취소.", "음량 120으로", "볼륨 50으로?",
+    "볼륨", "지금 볼륨을 40 아니 60으로", "현재 음량을 바꾸지 마",
+])
+def test_uncertain_volume_never_reaches_a_model_or_action(text: str) -> None:
+    classifier = Classifier(IntentClass.COMMAND)
+    planner = Planner()
+    coordinator = VoiceCommandCoordinator(classifier, planner, CancellationToken())
+    decision = coordinator.process_text(text, task_active=False)
+    assert decision.status is VoiceCommandStatus.RESPONSE_READY
+    assert decision.reason in {"VOLUME_CLARIFY", "VOLUME_CANCELLED"}
+    assert classifier.calls == 0 and not planner.calls
+
+
 def test_self_introduction_is_local_and_bypasses_model_components() -> None:
     classifier = Classifier(IntentClass.COMMAND)
     planner = Planner()

@@ -11,6 +11,8 @@ from .runtime_models import TaskOutcome
 
 
 class FeedbackCode(StrEnum):
+    VOLUME_CLARIFY = "VOLUME_CLARIFY"
+    VOLUME_CANCELLED = "VOLUME_CANCELLED"
     PRIVATE_START = "PRIVATE_START"
     PRIVATE_END = "PRIVATE_END"
     PRIVATE_UNKNOWN = "PRIVATE_UNKNOWN"

@@ -7,9 +7,12 @@ from time import monotonic
 from pydantic import Field
 
 from .models import FrozenModel
+from .volume_command import is_volume_request, parse_volume_command
 
 
 class LocalResponseCode(StrEnum):
+    VOLUME_CLARIFY = "VOLUME_CLARIFY"
+    VOLUME_CANCELLED = "VOLUME_CANCELLED"
     PRIVATE_START = "PRIVATE_START"
     PRIVATE_END = "PRIVATE_END"
     PRIVATE_UNKNOWN = "PRIVATE_UNKNOWN"
@@ -136,6 +139,10 @@ _LOCAL_RESPONSE_UTTERANCES: tuple[tuple[LocalResponse, frozenset[str]], ...] = (
 
 
 ADVICE_LINES = {
+    LocalResponseCode.VOLUME_CLARIFY: (
+        "볼륨을 바꾸지 않았어요. 현재 값을 물어보거나, 볼륨을 몇으로 맞출지 말해 주세요."
+    ),
+    LocalResponseCode.VOLUME_CANCELLED: "볼륨을 바꾸지 않았어요.",
     LocalResponseCode.PRIVATE_START: (
         "개인 대화를 시작했어요. 지금은 면담과 여행 준비를 도와드릴 수 있어요. "
         "끝내려면 스킬라, 개인 대화 종료라고 말씀해 주세요."
@@ -261,6 +268,10 @@ class LocalResponseRouter:
                 return response.model_copy(deep=True)
         if self.private:
             return self._reply(LocalResponseCode.PRIVATE_UNKNOWN)
+        if is_volume_request(text) and parse_volume_command(text) is None:
+            if phrase.endswith(("취소", "하지마", "하지마세요", "바꾸지마", "그만")):
+                return self._reply(LocalResponseCode.VOLUME_CANCELLED)
+            return self._reply(LocalResponseCode.VOLUME_CLARIFY)
         return None
 
     @staticmethod

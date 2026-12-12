@@ -16,7 +16,7 @@ from pydantic import Field
 from .local_responses import LocalResponseRouter, contains_private_request
 from .models import FrozenModel
 from .review_response import parse_review_response
-from .volume_command import parse_volume_command
+from .volume_command import is_volume_request, parse_volume_command
 
 
 class AudioFrame(FrozenModel):
@@ -549,7 +549,7 @@ class KoreanWakeVoicePipeline:
         wake, command = _split_korean_wake_command(transcript)
         if (
             (wake or armed) and self._preview_skills and not self.local_responses.private
-            and not contains_private_request(command) and re.match(r"^(볼륨|음량)", command)
+            and not contains_private_request(command) and is_volume_request(command)
         ):
             try:
                 self._preview_skills(command)

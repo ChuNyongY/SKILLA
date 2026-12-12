@@ -4,19 +4,27 @@ import re
 
 _DIGITS = "일이삼사오육칠팔구"
 _VALUE = rf"(?:100|[1-9]?[0-9]|백|영|공|[{_DIGITS}]?십[{_DIGITS}]?|[{_DIGITS}])"
-_COMMAND = re.compile(
-    rf"(?:볼륨|음량)(?:을|이|은)?\s*(?:(얼마야|몇이야)|"
-    rf"({_VALUE})\s*(?:%|퍼센트)?(?:으로|로)(?:\s*맞춰\s*줘)?)[.!?]?"
+_PREFIX = r"(?:(?:지금|현재)\s*)?(?:볼륨|음량)(?:을|이|은)?\s*"
+_READ = re.compile(
+    _PREFIX + r"(?:지금\s*)?(?:얼마야|몇이야|몇\s*(?:퍼센트|프로|%)야|"
+    r"알려\s*줘|확인해\s*줘)[.!?]?"
+)
+_SET = re.compile(
+    _PREFIX + rf"({_VALUE})\s*(?:%|퍼센트)?(?:으로|로)(?:\s*(?:맞춰|해|설정해)\s*줘)?[.!]?"
 )
 
 
+def is_volume_request(text: str) -> bool:
+    return re.match(_PREFIX, text.strip()) is not None
+
+
 def parse_volume_command(text: str) -> tuple[str, int | None] | None:
-    match = _COMMAND.fullmatch(text.strip())
+    if _READ.fullmatch(text.strip()):
+        return "audio.volume.read", None
+    match = _SET.fullmatch(text.strip())
     if not match:
         return None
-    if match[1]:
-        return "audio.volume.read", None
-    value = match[2]
+    value = match[1]
     if value.isascii():
         percent = int(value)
     elif value == "백":
